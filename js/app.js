@@ -171,7 +171,7 @@ const ordinate = () => [...V.voci].sort((a, b) => (b.preferito - a.preferito) ||
 function visibili() {
   const q = cerca.trim().toLowerCase();
   return ordinate().filter(v => (filtro === 'tutte' || (filtro === 'preferiti' ? v.preferito : v.categoria === filtro))
-    && (!q || [v.nome, v.url, v.utente, v.email, v.note].some(x => (x ?? '').toLowerCase().includes(q))));
+    && (!q || [v.nome, v.url, v.utente, v.email, v.note, ...(v.campi ?? []).map(c => (segreto(c.etichetta) ? c.etichetta : `${c.etichetta} ${c.valore}`))].some(x => (x ?? '').toLowerCase().includes(q))));
 }
 function renderCassaforte() {
   const usate = CATEGORIE.filter(c => V.voci.some(v => v.categoria === c.id));
@@ -191,9 +191,10 @@ function renderLista() {
   const el = $('#lista'); if (!el) return;
   const vs = visibili();
   el.innerHTML = vs.length ? vs.map(v => `<div class="voce" data-apri="${v.id}">${avatar(v)}
-      <span class="vT"><b>${esc(v.nome)}${v.preferito ? ' <i class="stella">★</i>' : ''}</b><small>${esc(v.utente || v.email || cat(v.categoria).nome)}</small></span>
+      <span class="vT"><b>${esc(v.nome)}${v.preferito ? ' <i class="stella">★</i>' : ''}</b><small>${esc(v.utente || v.email || (v.campi ?? []).map(c => c.etichetta).join(' · ') || cat(v.categoria).nome)}</small></span>
       ${v.utente || v.email ? `<button class="icona piccola" data-copia="${v.id}:${v.utente ? 'utente' : 'email'}" aria-label="Copia utente">👤</button>` : ''}
-      ${v.password ? `<button class="icona piccola oro" data-copia="${v.id}:password" aria-label="Copia password">🔑</button>` : ''}
+      ${v.password ? `<button class="icona piccola oro" data-copia="${v.id}:password" aria-label="Copia password">🔑</button>`
+        : v.campi?.length ? `<button class="icona piccola oro" data-copia-campo="${v.id}:0" aria-label="Copia ${esc(v.campi[0].etichetta)}">🔢</button>` : ''}
     </div>`).join('')
     : V.voci.length ? '<p class="vuoto">Nessun risultato.</p>'
     : `<div class="vuoto grande">${LOGO}<b>La cassaforte è vuota</b><p>Tocca ＋ per salvare il primo account: nome dell'app o del sito, utente, email e password.</p><button class="secondario" data-importa-testo>📝 Oppure importale tutte da una nota</button></div>`;
@@ -211,6 +212,8 @@ function schedaVoce(id) {
     ${riga('Email', v.email, 'email')}
     ${riga('Password', v.password, 'password', `<button class="icona piccola" data-mostra="${v.id}" aria-label="Mostra">👁</button>`)}
     ${v.password ? `<div class="forzaRiga">${misuratore(v.password)}</div>` : ''}
+    ${(v.campi ?? []).map((c, i) => `<div class="riga"><span><small>${esc(c.etichetta)}</small><b class="${segreto(c.etichetta) ? 'segreto' : ''}" id="campo${i}">${segreto(c.etichetta) ? '•'.repeat(Math.min(10, c.valore.length)) : esc(c.valore)}</b></span>
+      ${segreto(c.etichetta) ? `<button class="icona piccola" data-mostra-campo="${v.id}:${i}" aria-label="Mostra">👁</button>` : ''}<button class="icona piccola" data-copia-campo="${v.id}:${i}" aria-label="Copia">⧉</button></div>`).join('')}
     ${v.note ? `<div class="riga note"><span><small>Note</small><p>${esc(v.note)}</p></span></div>` : ''}
     ${v.storico?.length ? `<details class="storico"><summary>Password precedenti (${v.storico.length})</summary>${v.storico.map((s, i) => `<div class="riga"><span><small>fino al ${data(s.fino)}</small><b class="segreto">${'•'.repeat(10)}</b></span><button class="icona piccola" data-copia-storico="${v.id}:${i}" aria-label="Copia">⧉</button></div>`).join('')}</details>` : ''}
     <p class="note piccola">Aggiunto il ${data(v.creata)}${v.modificata !== v.creata ? ` · modificato il ${data(v.modificata)}` : ''}${f.punti < 2 && v.password ? ' · ⚠️ password debole' : ''}</p>
@@ -218,6 +221,11 @@ function schedaVoce(id) {
   </div>`;
   if (!sheet.open) sheet.showModal();
 }
+
+/** I campi con PIN, PUK, codici o password restano nascosti finché non li mostri. */
+const segreto = etichetta => /pin|puk|code|codic|cod\b|pass|pw|psw|cvv|cvc|otp|segret|chiave|key|risposta/i.test(etichetta);
+const rigaCampo = (c = { etichetta: '', valore: '' }) => `<div class="rigaCampo"><input name="campoE" value="${esc(c.etichetta)}" placeholder="Nome (es. PIN)" autocomplete="off" spellcheck="false">
+  <input name="campoV" value="${esc(c.valore)}" placeholder="Valore" autocomplete="off" autocapitalize="off" spellcheck="false"><button type="button" class="icona piccola" data-togli-campo aria-label="Togli">✕</button></div>`;
 
 let bozza = null;
 function schedaModifica(id = null) {
@@ -232,6 +240,8 @@ function schedaModifica(id = null) {
     <label class="campo"><span>Password</span><span class="conTasti"><input name="password" type="password" value="${esc(bozza.password)}" autocapitalize="off" spellcheck="false" autocomplete="new-password">
       <button type="button" class="icona piccola" data-occhio aria-label="Mostra">👁</button><button type="button" class="icona piccola oro" data-genera-qui aria-label="Genera">🎲</button></span></label>
     <div id="forzaForm">${misuratore(bozza.password)}</div>
+    <div class="campo"><span>Altri campi (PIN, codici, numeri…)</span><div id="campiExtra">${(bozza.campi ?? []).map(rigaCampo).join('')}</div>
+      <div class="chips aggiungi">${['PIN', 'PUK', 'Code', 'Numero', 'Codice fiscale', 'Altro'].map(e => `<button type="button" class="chip" data-aggiungi-campo="${e === 'Altro' ? '' : e}">＋ ${e}</button>`).join('')}</div></div>
     <label class="campo"><span>Categoria</span><select name="categoria">${CATEGORIE.map(c => `<option value="${c.id}" ${(bozza.categoria || indovinaCategoria(bozza.nome)) === c.id ? 'selected' : ''}>${c.em} ${c.nome}</option>`).join('')}</select></label>
     <label class="campo"><span>Note</span><textarea name="note" rows="3" placeholder="PIN, domande di sicurezza, codici di recupero…">${esc(bozza.note)}</textarea></label>
     <button class="primario" type="submit">Salva</button>
@@ -244,7 +254,9 @@ async function salvaVoce(form) {
   const nome = d.nome.trim();
   if (!nome) return toast('Scrivi il nome dell\'app o del sito');
   const ora = Date.now(), v = bozza.id ? V.voci.find(x => x.id === bozza.id) : null;
-  const pulito = { nome, url: d.url.trim(), utente: d.utente.trim(), email: d.email.trim(), password: d.password, note: d.note.trim(), categoria: d.categoria };
+  const fd = new FormData(form), etichette = fd.getAll('campoE'), valori = fd.getAll('campoV');
+  const campi = etichette.map((e, i) => ({ etichetta: e.trim() || 'Campo', valore: valori[i] })).filter(c => c.valore.trim());
+  const pulito = { nome, url: d.url.trim(), utente: d.utente.trim(), email: d.email.trim(), password: d.password, note: d.note.trim(), categoria: d.categoria, campi };
   if (v) {
     if (v.password && v.password !== pulito.password) v.storico = [{ password: v.password, fino: ora }, ...(v.storico ?? [])].slice(0, 5);
     const pwCambiata = v.password !== pulito.password;
@@ -373,7 +385,8 @@ function analizza(testo) {
   sheet.innerHTML = `<div class="scheda"><div class="sTesta"><div><h2>${trovate.length} account trovati</h2><small>controlla e correggi prima di salvare</small></div><button class="icona" data-chiudi aria-label="Chiudi">✕</button></div>
     <div class="anteprima">${trovate.map((v, i) => `<div class="imp ${v.doppione ? 'doppio' : ''}">
       <label class="impTesta"><input type="checkbox" data-imp-scegli="${i}" ${v.doppione ? '' : 'checked'}>${avatar(v)}<b>${esc(v.nome)}</b>${v.doppione ? '<small>già presente</small>' : !v.password ? '<small class="manca">senza password</small>' : ''}</label>
-      <div class="impCampi">${campo(i, 'nome', 'Nome')}${campo(i, 'utente', 'Utente')}${campo(i, 'email', 'Email', 'inputmode="email"')}${campo(i, 'password', 'Password')}</div>
+      <div class="impCampi">${campo(i, 'nome', 'Nome')}${campo(i, 'utente', 'Utente')}${campo(i, 'email', 'Email', 'inputmode="email"')}${campo(i, 'password', 'Password')}
+        ${v.campi.map((c, j) => `<label><small>${esc(c.etichetta)}</small><input data-impc="${i}:${j}" value="${esc(c.valore)}" autocomplete="off" autocapitalize="off" spellcheck="false"></label>`).join('')}</div>
       ${v.note ? `<p class="note piccola">Note: ${esc(v.note)}</p>` : ''}</div>`).join('')}</div>
     <button class="primario" data-salva-import>Salva gli account scelti</button>
     <p class="note piccola">Dopo l'importazione cancella la nota da Samsung Notes (e dal suo cestino): lì le password non sono protette.</p>
@@ -391,7 +404,8 @@ async function salvaImport() {
     if (!sheet.querySelector(`[data-imp-scegli="${i}"]`)?.checked) return;
     const val = k => sheet.querySelector(`[data-imp="${i}:${k}"]`)?.value.trim() ?? '';
     const nome = val('nome'); if (!nome) return;
-    V.voci.push({ id: crypto.randomUUID(), nome, url: v.url, utente: val('utente'), email: val('email'), password: sheet.querySelector(`[data-imp="${i}:password"]`).value, note: v.note,
+    const campi = v.campi.map((c, j) => ({ etichetta: c.etichetta, valore: sheet.querySelector(`[data-impc="${i}:${j}"]`)?.value ?? c.valore })).filter(c => c.valore.trim());
+    V.voci.push({ id: crypto.randomUUID(), nome, url: v.url, utente: val('utente'), email: val('email'), password: sheet.querySelector(`[data-imp="${i}:password"]`).value, note: v.note, campi,
       categoria: indovinaCategoria(`${nome} ${v.url}`), preferito: false, creata: ora, modificata: ora, pwData: ora, storico: [] });
     n++;
   });
@@ -478,6 +492,25 @@ document.addEventListener('click', async e => {
     const [id, campo] = el.dataset.copia.split(':'), v = V.voci.find(x => x.id === id);
     return copia(v?.[campo], { password: 'Password', utente: 'Nome utente', email: 'Email' }[campo]);
   }
+  if ((el = on('[data-copia-campo]'))) {
+    e.stopPropagation();
+    const [id, i] = el.dataset.copiaCampo.split(':'), c = V.voci.find(x => x.id === id)?.campi?.[+i];
+    return copia(c?.valore, c?.etichetta);
+  }
+  if ((el = on('[data-mostra-campo]'))) {
+    const [id, i] = el.dataset.mostraCampo.split(':'), c = V.voci.find(x => x.id === id)?.campi?.[+i], b = $(`#campo${i}`);
+    if (!c || !b) return;
+    const nascondi = () => { b.textContent = '•'.repeat(Math.min(10, c.valore.length)); delete b.dataset.vista; };
+    if (b.dataset.vista) nascondi(); else { b.textContent = c.valore; b.dataset.vista = '1'; setTimeout(() => { if (b.isConnected && b.dataset.vista) nascondi(); }, 15000); }
+    return;
+  }
+  if ((el = on('[data-aggiungi-campo]'))) {
+    $('#campiExtra').insertAdjacentHTML('beforeend', rigaCampo({ etichetta: el.dataset.aggiungiCampo, valore: '' }));
+    const righe = $('#campiExtra').querySelectorAll('.rigaCampo'), ultima = righe[righe.length - 1];
+    (el.dataset.aggiungiCampo ? ultima.querySelector('[name=campoV]') : ultima.querySelector('[name=campoE]')).focus();
+    return;
+  }
+  if ((el = on('[data-togli-campo]'))) { el.closest('.rigaCampo').remove(); return; }
   if ((el = on('[data-copia-storico]'))) { const [id, i] = el.dataset.copiaStorico.split(':'); return copia(V.voci.find(x => x.id === id)?.storico?.[+i]?.password, 'Password precedente'); }
   if ((el = on('[data-mostra]'))) {
     const v = V.voci.find(x => x.id === el.dataset.mostra), b = $('#pwVista');

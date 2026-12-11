@@ -187,3 +187,10 @@ nav button.on svg { stroke: var(--lilla); filter: drop-shadow(0 0 6px rgba(196, 
 .impCampi input { width: 100%; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--bordo); background: rgba(0, 0, 0, .35); outline: none; font-size: 14px; }
 .impCampi input:focus { border-color: var(--viola); }
 .vuoto.grande .secondario { width: auto; padding: 11px 16px; margin-top: 6px; }
+
+/* campi in più (PIN, codici, numeri…) */
+.rigaCampo { display: grid; grid-template-columns: 38% 1fr auto; gap: 6px; margin-bottom: 6px; }
+.rigaCampo input { width: 100%; min-width: 0; padding: 11px 12px; border-radius: 12px; border: 1px solid var(--bordo); background: rgba(0, 0, 0, .35); outline: none; }
+.rigaCampo input:focus { border-color: var(--viola); }
+.chips.aggiungi { margin: 0; padding: 2px 0 0; flex-wrap: wrap; overflow: visible; }
+.chips.aggiungi .chip { font-size: 12.5px; padding: 6px 11px; }
