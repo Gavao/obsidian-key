@@ -2,7 +2,7 @@
 const SHELL = 'obsidian-key-v1';
 const FILES = [
   './', 'index.html', 'css/style.css', 'manifest.webmanifest',
-  'js/app.js', 'js/cripto.js', 'js/version.js',
+  'js/app.js', 'js/cripto.js', 'js/importa.js', 'js/version.js',
   'icons/icon-192.png', 'icons/icon-512.png',
 ];
 

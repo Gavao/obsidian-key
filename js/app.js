@@ -2,6 +2,7 @@
 // solo in forma cifrata (vedi cripto.js); si aprono con la password principale, che non viene mai salvata.
 import { APP_VERSION } from './version.js';
 import { cifra, decifra, chiaveDa, casuali, genera, frase, forza, ITERAZIONI } from './cripto.js';
+import { analizzaTesto } from './importa.js';
 
 const $ = s => document.querySelector(s);
 const app = $('#app'), nav = $('#nav'), sheet = $('#sheet');
@@ -195,7 +196,7 @@ function renderLista() {
       ${v.password ? `<button class="icona piccola oro" data-copia="${v.id}:password" aria-label="Copia password">🔑</button>` : ''}
     </div>`).join('')
     : V.voci.length ? '<p class="vuoto">Nessun risultato.</p>'
-    : `<div class="vuoto grande">${LOGO}<b>La cassaforte è vuota</b><p>Tocca ＋ per salvare il primo account: nome dell'app o del sito, utente, email e password.</p></div>`;
+    : `<div class="vuoto grande">${LOGO}<b>La cassaforte è vuota</b><p>Tocca ＋ per salvare il primo account: nome dell'app o del sito, utente, email e password.</p><button class="secondario" data-importa-testo>📝 Oppure importale tutte da una nota</button></div>`;
 }
 
 function schedaVoce(id) {
@@ -320,6 +321,10 @@ function renderImpostazioni() {
       <button class="voce" data-blocca><span class="em">🔒</span><span class="vT"><b>Blocca adesso</b></span></button>
       <button class="voce" data-cambia-master><span class="em">🗝️</span><span class="vT"><b>Cambia la password principale</b></span><span class="chev">›</span></button>
     </div>
+    <h3>📋 Importa</h3>
+    <div class="lista menu">
+      <button class="voce" data-importa-testo><span class="em">📝</span><span class="vT"><b>Importa da Samsung Notes</b><small>o da qualsiasi testo con le tue password</small></span><span class="chev">›</span></button>
+    </div>
     <h3>💾 Backup</h3>
     <p class="note">Il backup è un file cifrato con la tua password principale: puoi salvarlo su Drive, mandartelo per email o tenerlo sul PC. Senza la password nessuno può leggerlo.
       ${s.ultimoBackup ? `<br>Ultimo backup: <b>${data(s.ultimoBackup)}</b>.` : '<br><b>Non hai ancora fatto un backup.</b>'}</p>
@@ -344,6 +349,58 @@ async function esporta() {
   }
   render();
 }
+// ---------------------------------------------------------------- importazione da una nota (Samsung Notes o altro testo)
+let trovate = [];
+function schedaImportaTesto() {
+  sheet.innerHTML = `<div class="scheda"><div class="sTesta"><div><h2>Importa da una nota</h2><small>Samsung Notes, Keep, un file di testo…</small></div><button class="icona" data-chiudi aria-label="Chiudi">✕</button></div>
+    <ol class="passi">
+      <li>Apri la nota in Samsung Notes, tieni premuto sul testo e scegli <b>Seleziona tutto</b>, poi <b>Copia</b>.</li>
+      <li>Torna qui, tieni premuto nel riquadro e scegli <b>Incolla</b>.</li>
+    </ol>
+    <label class="campo"><span>Testo della nota</span><textarea id="testoImport" rows="9" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Instagram&#10;user: mario.rossi&#10;pw: ••••••&#10;&#10;Netflix - mario@gmail.com - ••••••"></textarea></label>
+    <p class="note">Va bene quasi ogni formato: un account per blocco (nome, poi utente e password su righe diverse) oppure un account per riga, separato da trattini o barre. Prima di salvare potrai controllare tutto.</p>
+    <div class="azioni"><button class="secondario" data-file-testo>📄 Scegli un file .txt</button><button class="primario" data-analizza>Analizza</button></div>
+  </div>`;
+  if (!sheet.open) sheet.showModal();
+}
+function analizza(testo) {
+  trovate = analizzaTesto(testo);
+  if (!trovate.length) return toast('Non ho trovato account in questo testo');
+  const chiave = v => `${v.nome}|${v.utente}|${v.email}`.toLowerCase();
+  const esistenti = new Set(V.voci.map(chiave));
+  trovate.forEach(v => { v.doppione = esistenti.has(chiave(v)); });
+  const campo = (i, k, etichetta, extra = '') => `<label><small>${etichetta}</small><input data-imp="${i}:${k}" value="${esc(trovate[i][k])}" autocomplete="off" autocapitalize="off" spellcheck="false" ${extra}></label>`;
+  sheet.innerHTML = `<div class="scheda"><div class="sTesta"><div><h2>${trovate.length} account trovati</h2><small>controlla e correggi prima di salvare</small></div><button class="icona" data-chiudi aria-label="Chiudi">✕</button></div>
+    <div class="anteprima">${trovate.map((v, i) => `<div class="imp ${v.doppione ? 'doppio' : ''}">
+      <label class="impTesta"><input type="checkbox" data-imp-scegli="${i}" ${v.doppione ? '' : 'checked'}>${avatar(v)}<b>${esc(v.nome)}</b>${v.doppione ? '<small>già presente</small>' : !v.password ? '<small class="manca">senza password</small>' : ''}</label>
+      <div class="impCampi">${campo(i, 'nome', 'Nome')}${campo(i, 'utente', 'Utente')}${campo(i, 'email', 'Email', 'inputmode="email"')}${campo(i, 'password', 'Password')}</div>
+      ${v.note ? `<p class="note piccola">Note: ${esc(v.note)}</p>` : ''}</div>`).join('')}</div>
+    <button class="primario" data-salva-import>Salva gli account scelti</button>
+    <p class="note piccola">Dopo l'importazione cancella la nota da Samsung Notes (e dal suo cestino): lì le password non sono protette.</p>
+  </div>`;
+  aggiornaContoImport();
+}
+function aggiornaContoImport() {
+  const n = sheet.querySelectorAll('[data-imp-scegli]:checked').length, b = sheet.querySelector('[data-salva-import]');
+  if (b) { b.textContent = n ? `Salva ${n} ${n === 1 ? 'account' : 'account'}` : 'Scegli almeno un account'; b.disabled = !n; }
+}
+async function salvaImport() {
+  const ora = Date.now();
+  let n = 0;
+  trovate.forEach((v, i) => {
+    if (!sheet.querySelector(`[data-imp-scegli="${i}"]`)?.checked) return;
+    const val = k => sheet.querySelector(`[data-imp="${i}:${k}"]`)?.value.trim() ?? '';
+    const nome = val('nome'); if (!nome) return;
+    V.voci.push({ id: crypto.randomUUID(), nome, url: v.url, utente: val('utente'), email: val('email'), password: sheet.querySelector(`[data-imp="${i}:password"]`).value, note: v.note,
+      categoria: indovinaCategoria(`${nome} ${v.url}`), preferito: false, creata: ora, modificata: ora, pwData: ora, storico: [] });
+    n++;
+  });
+  trovate = [];
+  await salvaVault();
+  sheet.close(); tab = 'cassaforte'; filtro = 'tutte'; render();
+  toast(`${n} account importati 🔐 Ora fai un backup e cancella la nota`);
+}
+
 let bustaImport = null;
 async function leggiBackup(file) {
   try {
@@ -448,6 +505,10 @@ document.addEventListener('click', async e => {
   if (on('[data-salva-master]')) return cambiaMaster();
   if (on('[data-esporta]')) return esporta();
   if (on('[data-importa]')) { $('#fileBackup').value = ''; $('#fileBackup').click(); return; }
+  if (on('[data-importa-testo]')) return schedaImportaTesto();
+  if (on('[data-file-testo]')) { $('#fileTesto').value = ''; $('#fileTesto').click(); return; }
+  if (on('[data-analizza]')) { const t = $('#testoImport'); const testo = t.value; t.value = ''; return analizza(testo); }
+  if (on('[data-salva-import]')) return salvaImport();
   if ((el = on('[data-ripristina]'))) return ripristina(el.dataset.ripristina);
   if (on('[data-cancella-tutto]')) {
     const s = prompt('Per cancellare tutta la cassaforte da questo telefono scrivi CANCELLA. Senza un backup le password sono perse per sempre.');
@@ -478,6 +539,8 @@ document.addEventListener('input', async e => {
 document.addEventListener('change', async e => {
   const t = e.target;
   if (t.id === 'fileBackup' && t.files[0] && sessione) return leggiBackup(t.files[0]);
+  if (t.id === 'fileTesto' && t.files[0] && sessione) { const testo = await t.files[0].text(); t.value = ''; return analizza(testo); }
+  if (t.matches('[data-imp-scegli]')) return aggiornaContoImport();
   if (t.matches('[data-gen]')) {
     V.impostazioni.gen[t.dataset.gen] = t.checked;
     if (!['maiuscole', 'numeri', 'simboli'].some(k => V.impostazioni.gen[k])) { V.impostazioni.gen.maiuscole = true; renderGeneratore(); }
