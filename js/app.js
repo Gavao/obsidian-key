@@ -126,25 +126,38 @@ async function crea() {
   entra();
   toast('Cassaforte creata 🔐');
 }
+const improntaAttiva = () => !!(native?.biometricEnabled?.() && native.biometricAvailable?.());
 function schermataBlocco(motivo = '') {
   nav.hidden = true;
+  const bio = improntaAttiva();
   app.innerHTML = `<section class="porta">
     ${LOGO}<h1>Obsidian Key</h1>
     <div class="vetro">
       ${motivo ? `<p class="note centro">${esc(motivo)}</p>` : ''}
-      <label class="campo"><span>Password principale</span><input type="password" id="pwSblocca" autocomplete="current-password" autocapitalize="off" spellcheck="false" enterkeyhint="go"></label>
-      <button class="primario" data-sblocca>Sblocca</button>
+      ${bio ? '<button class="impronta" data-impronta aria-label="Sblocca con l\'impronta"><svg viewBox="0 0 24 24"><path d="M12 11v3a8 8 0 0 1-1.5 4.7M8.5 7.6A4.5 4.5 0 0 1 16.5 10v4a12 12 0 0 1-.8 4.3M7.5 11.5v2.5a5 5 0 0 1-1 3M5 8a8 8 0 0 1 14 2.5v3.5M12 2.5a9.5 9.5 0 0 1 6.5 2.6M5.5 5.2A9.5 9.5 0 0 1 9 3M19.7 17.5c.2-.9.3-1.8.3-2.7"/></svg><span>Tocca per usare l\'impronta</span></button>' : ''}
+      <label class="campo"><span>${bio ? 'Oppure scrivi la password principale' : 'Password principale'}</span><input type="password" id="pwSblocca" autocomplete="current-password" autocapitalize="off" spellcheck="false" enterkeyhint="go"></label>
+      <button class="${bio ? 'secondario' : 'primario'}" data-sblocca>Sblocca</button>
       <p class="note centro" id="msgBlocco"></p>
     </div>
   </section>`;
-  setTimeout(() => $('#pwSblocca')?.focus(), 50);
+  if (bio) setTimeout(() => { if (!sessione && document.visibilityState === 'visible') native.biometricUnlock(); }, 350);
+  else setTimeout(() => $('#pwSblocca')?.focus(), 50);
   controllaVersione();
 }
+// Risposte del guscio Android all'impronta
+window.bioPassword = pw => { if (!sessione) sbloccaCon(pw, true); };
+window.bioAnnullato = () => { if (!sessione) $('#pwSblocca')?.focus(); };
+window.bioFatto = (ok, motivo) => {
+  if (ok) { toast('👆 Impronta attivata: dalla prossima volta basta il dito'); if (sessione && tab === 'impostazioni') renderImpostazioni(); return; }
+  if (motivo === 'nuova-impronta') { const m = $('#msgBlocco'); if (m) m.textContent = 'Hai aggiunto un\'impronta nuova sul telefono: per sicurezza scrivi la password e riattiva l\'impronta dalle Impostazioni.'; schermataBloccoSenzaBio(); return; }
+  toast('Impronta non riuscita: usa la password');
+};
+function schermataBloccoSenzaBio() { if (!sessione) { $('[data-impronta]')?.remove(); $('#pwSblocca')?.focus(); } }
 function attesa(testo) {
   app.innerHTML = `<section class="porta">${LOGO}<p class="motto pulsa">${esc(testo)}</p></section>`;
 }
-async function sblocca() {
-  const pw = $('#pwSblocca').value;
+const sblocca = () => sbloccaCon($('#pwSblocca').value);
+async function sbloccaCon(pw, daImpronta = false) {
   if (!pw) return;
   const t = JSON.parse(localStorage.getItem(KEY_TENTATIVI) ?? '{"n":0,"fino":0}');
   if (Date.now() < t.fino) { $('#msgBlocco').textContent = `Troppi tentativi: riprova tra ${Math.ceil((t.fino - Date.now()) / 1000)} secondi`; return; }
@@ -156,6 +169,11 @@ async function sblocca() {
     localStorage.removeItem(KEY_TENTATIVI);
     entra();
   } catch (e) {
+    if (daImpronta) {   // la password salvata con l'impronta non vale più (cambiata altrove): si disattiva
+      native?.biometricDisable?.(); btn.disabled = false; btn.textContent = 'Sblocca'; schermataBloccoSenzaBio();
+      $('#msgBlocco').textContent = 'L\'impronta va riattivata: scrivi la password principale.';
+      return;
+    }
     t.n++; if (t.n >= 5) t.fino = Date.now() + Math.min(300, 15 * 2 ** (t.n - 5)) * 1000;
     localStorage.setItem(KEY_TENTATIVI, JSON.stringify(t));
     btn.disabled = false; btn.textContent = 'Sblocca';
@@ -326,6 +344,12 @@ function renderImpostazioni() {
   if (!V) return;
   const s = V.impostazioni;
   app.innerHTML = `<header class="testa"><div class="titolo">${LOGO}<div><h1>Impostazioni</h1><small>versione ${APP_VERSION}</small></div></div></header>
+    ${native ? `<h3>👆 Impronta digitale</h3>
+      ${!native.biometricAvailable ? '<p class="note">Per sbloccare con l\'impronta serve la versione nuova dell\'app: tocca il pulsante viola in alto “Aggiorna l\'app” (se non lo vedi, chiudi e riapri Obsidian Key).</p>'
+        : !native.biometricAvailable() ? '<p class="note">Registra prima un\'impronta nelle impostazioni del telefono (Sicurezza → Impronte digitali), poi torna qui.</p>'
+        : native.biometricEnabled() ? `<div class="lista menu"><div class="voce"><span class="em">👆</span><span class="vT"><b>Sblocco con l'impronta attivo</b><small>all'apertura basta appoggiare il dito</small></span><button class="mini rosso" data-disattiva-impronta>Disattiva</button></div></div>`
+        : `<div class="lista menu"><button class="voce" data-attiva-impronta><span class="em">👆</span><span class="vT"><b>Sblocca con l'impronta</b><small>niente più password a ogni apertura</small></span><span class="chev">›</span></button></div>`}
+      <p class="note piccola">La password principale resta cifrata nell'hardware sicuro del telefono e si sblocca solo con un'impronta registrata. Se aggiungi un'impronta nuova, l'impronta si disattiva da sola per sicurezza.</p>` : ''}
     <h3>🔒 Blocco automatico</h3>
     <div class="seg">${[1, 2, 5, 10].map(m => `<button data-autoblocco="${m}" class="${s.autoBlocco === m ? 'on' : ''}">${m} min</button>`).join('')}</div>
     <p class="note">Dopo questo tempo senza toccare lo schermo la cassaforte si chiude. Si chiude anche se esci dall'app per più di 30 secondi.</p>
@@ -467,6 +491,7 @@ async function cambiaMaster() {
   sessione = { chiave: await chiaveDa(n1, sale), sale, iter: ITERAZIONI };
   await salvaVault();
   sheet.close(); toast('Password principale cambiata. Ricordati di fare un nuovo backup');
+  if (native?.biometricEnabled?.()) native.biometricEnroll(n1);   // l'impronta deve conoscere la password nuova
 }
 
 // ---------------------------------------------------------------- disegno e tocchi
@@ -481,7 +506,21 @@ document.addEventListener('click', async e => {
   let el;
   if (on('[data-crea]')) return crea();
   if (on('[data-sblocca]')) return sblocca();
+  if (on('[data-impronta]')) { if (!sessione) native?.biometricUnlock?.(); return; }
   if (!sessione) return;
+  if (on('[data-attiva-impronta]')) {
+    sheet.innerHTML = `<div class="scheda"><div class="sTesta"><div><h2>Sblocco con l'impronta</h2></div><button class="icona" data-chiudi aria-label="Chiudi">✕</button></div>
+      <p class="note">Scrivi la password principale un'ultima volta, poi appoggia il dito sul sensore.</p>
+      <label class="campo"><span>Password principale</span><input type="password" id="pwImpronta" autocomplete="current-password" autocapitalize="off" spellcheck="false"></label>
+      <button class="primario" data-conferma-impronta>Continua</button></div>`;
+    sheet.showModal(); setTimeout(() => $('#pwImpronta')?.focus(), 50); return;
+  }
+  if (on('[data-conferma-impronta]')) {
+    const pw = $('#pwImpronta').value;
+    try { await decifra(busta, pw); } catch { toast('Password principale sbagliata'); return; }
+    sheet.close(); native.biometricEnroll(pw); return;
+  }
+  if (on('[data-disattiva-impronta]')) { native?.biometricDisable?.(); toast('Sblocco con l\'impronta disattivato'); renderImpostazioni(); return; }
   if (on('[data-chiudi]')) { sheet.close(); return; }
   if ((el = on('#nav button'))) { tab = el.dataset.tab; render(); scrollTo(0, 0); return; }
   if ((el = on('[data-tab-vai]'))) { tab = el.dataset.tabVai; render(); scrollTo(0, 0); return; }
@@ -546,7 +585,7 @@ document.addEventListener('click', async e => {
   if (on('[data-cancella-tutto]')) {
     const s = prompt('Per cancellare tutta la cassaforte da questo telefono scrivi CANCELLA. Senza un backup le password sono perse per sempre.');
     if (s?.trim().toUpperCase() !== 'CANCELLA') return;
-    localStorage.removeItem(KEY); busta = null; sessione = null; V = null; sheet.close(); schermataBenvenuto(); return;
+    localStorage.removeItem(KEY); native?.biometricDisable?.(); busta = null; sessione = null; V = null; sheet.close(); schermataBenvenuto(); return;
   }
 });
 document.addEventListener('submit', e => { if (e.target.id === 'formVoce') { e.preventDefault(); salvaVoce(e.target); } });

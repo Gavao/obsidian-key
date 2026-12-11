@@ -27,8 +27,25 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 
+import android.content.SharedPreferences;
+import android.hardware.biometrics.BiometricManager;
+import android.hardware.biometrics.BiometricPrompt;
+import android.os.CancellationSignal;
+import android.security.keystore.KeyGenParameterSpec;
+import android.security.keystore.KeyPermanentlyInvalidatedException;
+import android.security.keystore.KeyProperties;
+import android.util.Base64;
+
+import org.json.JSONObject;
+
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.security.KeyStore;
+
+import javax.crypto.Cipher;
+import javax.crypto.KeyGenerator;
+import javax.crypto.SecretKey;
+import javax.crypto.spec.GCMParameterSpec;
 
 /**
  * Guscio Android di Obsidian Key: una WebView che mostra l'app web pubblicata su GitHub Pages.
@@ -166,8 +183,129 @@ public class MainActivity extends Activity {
         else registerReceiver(done, filter);
     }
 
+    // ------------------------------------------------------------ sblocco con l'impronta
+    // La password principale viene cifrata con una chiave AES dell'Android Keystore (hardware sicuro del telefono)
+    // che si può usare solo dopo aver riconosciuto un'impronta, e che Android cancella se si aggiunge
+    // un'impronta nuova. Il risultato cifrato sta nelle preferenze private dell'app.
+    private static final String CHIAVE_BIO = "obsidian-key-impronta";
+
+    private SharedPreferences prefs() { return getSharedPreferences("impronta", MODE_PRIVATE); }
+
+    private SecretKey chiaveBio(boolean nuova) throws Exception {
+        KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+        ks.load(null);
+        if (!nuova && ks.containsAlias(CHIAVE_BIO)) return (SecretKey) ks.getKey(CHIAVE_BIO, null);
+        if (ks.containsAlias(CHIAVE_BIO)) ks.deleteEntry(CHIAVE_BIO);
+        KeyGenParameterSpec.Builder b = new KeyGenParameterSpec.Builder(CHIAVE_BIO,
+                KeyProperties.PURPOSE_ENCRYPT | KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setUserAuthenticationRequired(true)
+                .setInvalidatedByBiometricEnrollment(true);
+        if (Build.VERSION.SDK_INT >= 30) b.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG);
+        KeyGenerator kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
+        kg.init(b.build());
+        return kg.generateKey();
+    }
+
+    private void cancellaBio() {
+        prefs().edit().clear().apply();
+        try {
+            KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+            ks.load(null);
+            if (ks.containsAlias(CHIAVE_BIO)) ks.deleteEntry(CHIAVE_BIO);
+        } catch (Exception ignored) {
+            // niente da cancellare
+        }
+    }
+
+    private void js(String codice) { runOnUiThread(() -> web.evaluateJavascript(codice, null)); }
+
+    private interface DopoImpronta { void ok(Cipher cipher) throws Exception; }
+
+    /** Mostra la finestra dell'impronta; se va bene passa il cifrario sbloccato. */
+    private void chiediImpronta(Cipher cipher, String sottotitolo, DopoImpronta dopo) {
+        BiometricPrompt prompt = new BiometricPrompt.Builder(this)
+                .setTitle("Obsidian Key")
+                .setSubtitle(sottotitolo)
+                .setNegativeButton("Usa la password", getMainExecutor(), (d, w) -> js("window.bioAnnullato && bioAnnullato()"))
+                .build();
+        prompt.authenticate(new BiometricPrompt.CryptoObject(cipher), new CancellationSignal(), getMainExecutor(),
+                new BiometricPrompt.AuthenticationCallback() {
+                    @Override
+                    public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) {
+                        try {
+                            dopo.ok(result.getCryptoObject().getCipher());
+                        } catch (Exception e) {
+                            js("window.bioFatto && bioFatto(false, 'errore')");
+                        }
+                    }
+
+                    @Override
+                    public void onAuthenticationError(int code, CharSequence msg) {
+                        js("window.bioAnnullato && bioAnnullato()");
+                    }
+                });
+    }
+
     /** Funzioni native richiamabili dall'app web come window.Android. */
     private class Bridge {
+        /** C'è un'impronta registrata sul telefono e il sensore funziona? */
+        @JavascriptInterface
+        public boolean biometricAvailable() {
+            BiometricManager bm = getSystemService(BiometricManager.class);
+            if (bm == null) return false;
+            int r = Build.VERSION.SDK_INT >= 30 ? bm.canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_STRONG) : bm.canAuthenticate();
+            return r == BiometricManager.BIOMETRIC_SUCCESS;
+        }
+
+        @JavascriptInterface
+        public boolean biometricEnabled() { return prefs().contains("dati"); }
+
+        /** Attiva lo sblocco con l'impronta: cifra la password principale dopo aver riconosciuto il dito. */
+        @JavascriptInterface
+        public void biometricEnroll(String password) {
+            runOnUiThread(() -> {
+                try {
+                    Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                    cipher.init(Cipher.ENCRYPT_MODE, chiaveBio(true));
+                    chiediImpronta(cipher, "Appoggia il dito per attivare l'impronta", c -> {
+                        byte[] dati = c.doFinal(password.getBytes(StandardCharsets.UTF_8));
+                        prefs().edit().putString("dati", Base64.encodeToString(dati, Base64.NO_WRAP))
+                                .putString("iv", Base64.encodeToString(c.getIV(), Base64.NO_WRAP)).apply();
+                        js("window.bioFatto && bioFatto(true)");
+                    });
+                } catch (Exception e) {
+                    js("window.bioFatto && bioFatto(false, 'errore')");
+                }
+            });
+        }
+
+        /** Sblocco: dopo l'impronta restituisce la password principale all'app (window.bioPassword). */
+        @JavascriptInterface
+        public void biometricUnlock() {
+            runOnUiThread(() -> {
+                try {
+                    byte[] iv = Base64.decode(prefs().getString("iv", ""), Base64.NO_WRAP);
+                    byte[] dati = Base64.decode(prefs().getString("dati", ""), Base64.NO_WRAP);
+                    Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+                    cipher.init(Cipher.DECRYPT_MODE, chiaveBio(false), new GCMParameterSpec(128, iv));
+                    chiediImpronta(cipher, "Sblocca la cassaforte", c -> {
+                        String pw = new String(c.doFinal(dati), StandardCharsets.UTF_8);
+                        js("window.bioPassword && bioPassword(" + JSONObject.quote(pw) + ")");
+                    });
+                } catch (KeyPermanentlyInvalidatedException e) {
+                    cancellaBio();   // è stata aggiunta un'impronta nuova: per sicurezza si riattiva con la password
+                    js("window.bioFatto && bioFatto(false, 'nuova-impronta')");
+                } catch (Exception e) {
+                    js("window.bioFatto && bioFatto(false, 'errore')");
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void biometricDisable() { cancellaBio(); }
+
         @JavascriptInterface
         public String appVersion() {
             try {
